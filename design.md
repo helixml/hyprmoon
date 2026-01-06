@@ -48,6 +48,37 @@
 - **DOCKERFILE FILENAME UPDATES CRITICAL**: When moving from Step N to Step N+1, you MUST update the Dockerfile COPY lines to reference the new Step filenames BEFORE running docker build. Docker caching works correctly - if you update the Dockerfile after build starts, it uses cached layers with old filenames.
 - **CRITICAL: ALWAYS CHECK REFERENCE IMPLEMENTATIONS FOR MISSING CODE**: When encountering missing files, headers, or dependencies, ALWAYS check in this order: 1) `~/pm/Hyprland-wlroots/` (previous working implementation), 2) `~/pm/wolf/` (original Wolf source), 3) Only comment out with TODO as last resort. NEVER just comment out missing components without checking these references first.
 
+### Wolf Input Architecture Learnings
+
+#### CRITICAL ARCHITECTURAL MISUNDERSTANDING (Sep 2024)
+**My Wrong Understanding:**
+I incorrectly assumed `connect_wayland_inputs` required creating virtual input devices (uinput) and complex WaylandState objects to inject input into an existing Wayland compositor (Hyprland). I was trying to mix two different Wolf input architectures:
+
+1. **GStreamer Plugin Approach** (for virtual compositors): Uses `gst-wayland-display.cpp` with GStreamer messages
+2. **Direct Wayland Protocol Approach** (for new compositors): Uses `wayland-display.cpp` with `display_init()` 
+
+I spent significant time trying to create WaylandMouse/WaylandKeyboard objects that would connect to Hyprland's existing `/tmp/runtime-ubuntu/wayland-1` socket, thinking I needed to instantiate Wolf's Wayland input classes.
+
+**The Correct Architecture:**
+Wolf was designed to CREATE new Wayland compositors via GStreamer pipelines with its special compositor plugin, NOT to connect to existing ones. The `connect_wayland_inputs` approach requires implementing NEW functionality:
+
+1. **Wolf's Default Behavior**: Creates its own micro Wayland compositor through GStreamer plugins
+2. **Our New Requirement**: Connect to existing Wayland compositor (Hyprland) for input injection
+3. **Implementation Needed**: New code path that bypasses Wolf's compositor creation and uses Wayland client protocol directly
+4. **Environment Variables**: Set `WAYLAND_DISPLAY=wayland-1` and `XDG_RUNTIME_DIR=/tmp/runtime-ubuntu` to target Hyprland
+
+**Key Insight from Wolf Author:**
+"We already directly inject mouse and keyboard events to our custom micro wayland compositor (which will in turn send those via the wayland socket)." This means Wolf injects into ITS OWN compositor, not external ones like Hyprland.
+
+**What We're Building:**
+We need to extend Wolf to support a new mode where it can inject input into an EXISTING Wayland compositor (Hyprland) rather than creating its own. This requires:
+- New Wayland client connection logic to connect to external compositor
+- Bypassing Wolf's default compositor creation pipeline
+- Implementing Wayland protocol input injection for external compositors
+
+**Lesson for Future Development:**
+Understand the original design intent before extending. Wolf was architected for self-contained compositor creation, so connecting to external compositors requires new architectural patterns, not just configuration changes.
+
 ## Goal
 Build HyprMoon (Hyprland + Moonlight integration) systematically from Ubuntu's exact source, adding features incrementally while maintaining VNC connectivity.
 
@@ -402,5 +433,22 @@ For each step:
 - Test after each change
 - Use build cache for fast iteration
 - Document what breaks at each step
+
+## ROADMAP: Known Issues and Future Work
+
+### Session Management Issues ⚠️ CRITICAL
+- **Session Resume Crash**: Resuming a session crashes with `std::future_error: Promise already satisfied`
+  - **Error**: `19:15:38.826740621 ERROR | Unhandled exception: std::future_error: Promise already satisfied`
+  - **Context**: Similar to the original Promise crash but occurs during session resuming, not initial startup
+  - **Impact**: Users cannot resume existing streaming sessions
+  - **Priority**: HIGH - Breaks core functionality
+  - **Investigation Needed**: Check Promise/Future usage in session management code paths
+  - **Related**: This may be related to the original Promise issue we fixed for initial sessions
+
+### Technical Debt and Future Improvements
+- **Vulkan Support**: Investigate why Vulkan is disabled in build.sh output
+- **Dependency Version Audit**: Complete systematic dependency matching with Hyprland-wlroots
+- **Performance Optimization**: Profile streaming performance under load
+- **Error Handling**: Improve robustness of Promise/Future patterns throughout codebase
 
 Future: why is vulkan disabled in ./build.sh output?

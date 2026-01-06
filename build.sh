@@ -2,7 +2,7 @@
 set -e
 
 # Host-side trigger script for HyprMoon builds
-# Usage: ./build.sh
+# Usage: ./build.sh [commit-message]
 
 echo "=== HyprMoon Build Trigger ==="
 echo "Starting build at $(date)"
@@ -13,12 +13,20 @@ cd /home/luke/pm/hyprmoon
 # Create ccache directory on host if it doesn't exist
 mkdir -p /home/luke/.ccache
 
+# Check if FORCE_CLEAN is set
+DOCKER_ENV_ARGS=""
+if [ "${FORCE_CLEAN}" = "1" ]; then
+    echo "FORCE_CLEAN=1 detected - will pass to container"
+    DOCKER_ENV_ARGS="-e FORCE_CLEAN=1"
+fi
+
 # Run the container with the bind-mounted build script and ccache
 echo "Executing container build..."
 echo "Build logs will be saved to: container-build-*.log"
 docker run --rm \
     -v $(pwd):/workspace \
     -v /home/luke/.ccache:/ccache \
+    ${DOCKER_ENV_ARGS} \
     hyprmoon-build-env \
     /workspace/container-build.sh
 

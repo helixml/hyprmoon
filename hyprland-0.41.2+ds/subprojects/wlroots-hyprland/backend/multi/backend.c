@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <wlr/backend/interface.h>
+#include <wlr/backend/wayland.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/log.h>
@@ -68,7 +69,7 @@ static int multi_backend_get_drm_fd(struct wlr_backend *backend) {
 
 	struct subbackend_state *sub;
 	wl_list_for_each(sub, &multi->backends, link) {
-		if (sub->backend->impl->get_drm_fd) {
+		if (sub->backend->impl->get_drm_fd && !wlr_backend_is_wl(sub->backend)) {
 			return wlr_backend_get_drm_fd(sub->backend);
 		}
 	}

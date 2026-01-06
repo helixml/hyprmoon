@@ -22,7 +22,31 @@ override_dh_auto_install:
 	dh_auto_install -- PREFIX='$${DESTDIR}/usr'
 
 override_dh_clean:
-	# DISABLED ALL CLEANING TO MAXIMIZE BUILD CACHE PERFORMANCE
+ifdef FORCE_CLEAN
+	@echo "FORCE_CLEAN=1 detected - doing REAL CLEAN"
+	# call clear target provided by Hyprland
+	make clear || true
+
+	# clean up some directories created during the build
+	rm -rf subprojects/wlroots-hyprland/src/wlroots-hyprland-stamp || true
+	rm -f subprojects/udis86/libudis86/itab* || true
+	rm -rf subprojects/wlroots-hyprland/tmp || true
+	rm -rf build || true
+	rm -rf subprojects/wlroots-hyprland/build || true
+
+	# Reverse the patches in subprojects/wlroots-hyprland and reapply
+	cd subprojects/wlroots-hyprland ; \
+		patches=$$(find patches/ -type f -name '*.patch') ; \
+		echo $$patches ; \
+		for PATCH in $$patches ; do \
+		    patch -p1 -r /dev/null -N --dry-run -s < $$PATCH  || patch -p1 -r /dev/null -R -s < $$PATCH ; \
+		done ;
+
+	# Do real dh_clean
+	dh_clean -X scripts/generateVersion.sh.bak
+	@echo "FORCE_CLEAN: Real cleaning completed"
+else
+	# NORMAL BUILD: DISABLED CLEANING TO MAXIMIZE BUILD CACHE PERFORMANCE
 	# call clear target provided by Hyprland
 	# DISABLED: make clear  # This kills build cache - let's preserve it for faster iterations
 
@@ -41,11 +65,5 @@ override_dh_clean:
 
 	# Do not delete scripts/generateVersion.sh.bak
 	# DISABLED: dh_clean -X scripts/generateVersion.sh.bak
-	@echo "Most cleaning disabled to preserve build cache"
-
-override_dh_dwz:
-	dh_dwz -XHyprland # Skipping dwz, compression not beneficial on Hyprland
-
-#override_dh_auto_configure:
-#	dh_auto_configure -- \
-#	      -DCMAKE_LIBRARY_ARCHITECTURE="$(DEB_TARGET_MULTIARCH)"
+	@echo "Normal build: Most cleaning disabled to preserve build cache"
+endif

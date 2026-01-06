@@ -11,6 +11,7 @@ string(JSON VER GET ${PROPS} version)
 project(Hyprland
     DESCRIPTION "A Modern C++ Wayland Compositor"
     VERSION ${VER}
+    LANGUAGES C CXX
 )
 
 # Include GNUInstallDirs after project() to ensure language is enabled

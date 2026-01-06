@@ -7,6 +7,7 @@
 #include "managers/SeatManager.hpp"
 #include "managers/eventLoop/EventLoopManager.hpp"
 #include <random>
+#include <cstring>
 #include <unordered_set>
 #include "debug/HyprCtl.hpp"
 #include "debug/CrashReporter.hpp"
@@ -207,7 +208,14 @@ void CCompositor::initServer() {
     else
         wlr_log_init(WLR_ERROR, Debug::wlrLog);
 
-    m_sWLRBackend = wlr_backend_autocreate(m_sWLEventLoop, &m_sWLRSession);
+    // Check if we're in nested wayland mode
+    const char* wlr_backends = getenv("WLR_BACKENDS");
+    if (wlr_backends && strstr(wlr_backends, "wayland")) {
+        Debug::log(INFO, "WLR_BACKENDS contains wayland, creating backend without session for nested mode");
+        m_sWLRBackend = wlr_backend_autocreate(m_sWLEventLoop, NULL);
+    } else {
+        m_sWLRBackend = wlr_backend_autocreate(m_sWLEventLoop, &m_sWLRSession);
+    }
 
     if (!m_sWLRBackend) {
         Debug::log(CRIT, "m_sWLRBackend was NULL! This usually means wlroots could not find a GPU or enountered some issues.");
@@ -215,16 +223,36 @@ void CCompositor::initServer() {
     }
 
     bool isHeadlessOnly = true;
+    bool hasWaylandBackend = false;
     wlr_multi_for_each_backend(
         m_sWLRBackend,
         [](wlr_backend* backend, void* isHeadlessOnly) {
-            if (!wlr_backend_is_headless(backend) && !wlr_backend_is_libinput(backend))
+            if (!wlr_backend_is_headless(backend) && !wlr_backend_is_libinput(backend) && !wlr_backend_is_wl(backend))
                 *(bool*)isHeadlessOnly = false;
         },
         &isHeadlessOnly);
+    
+    wlr_multi_for_each_backend(
+        m_sWLRBackend,
+        [](wlr_backend* backend, void* hasWaylandBackend) {
+            Debug::log(INFO, "Checking backend, is_wl = {}", wlr_backend_is_wl(backend));
+            if (wlr_backend_is_wl(backend))
+                *(bool*)hasWaylandBackend = true;
+                Debug::log(INFO, "Detected Wayland backend!");
+        },
+        &hasWaylandBackend);
 
-    if (isHeadlessOnly) {
+    Debug::log(INFO, "Backend detection: isHeadlessOnly={}, hasWaylandBackend={}", isHeadlessOnly, hasWaylandBackend);
+    if (isHeadlessOnly || hasWaylandBackend) {
+        Debug::log(INFO, "Using wlr_renderer_autocreate for wayland/headless backend");
         m_sWLRRenderer = wlr_renderer_autocreate(m_sWLRBackend); // TODO: remove this, it's barely needed now.
+        
+        // Debug: Check what renderer type we got
+        if (m_sWLRRenderer) {
+            bool isGLES2 = wlr_renderer_is_gles2(m_sWLRRenderer);
+            Debug::log(INFO, "Renderer created: GLES2={}, type={}", isGLES2, 
+                      isGLES2 ? "GLES2" : "UNKNOWN/SOFTWARE");
+        }
     } else {
         m_iDRMFD = wlr_backend_get_drm_fd(m_sWLRBackend);
         if (m_iDRMFD < 0) {
@@ -247,11 +275,16 @@ void CCompositor::initServer() {
         throwError("wlr_allocator_autocreate() failed!");
     }
 
-    m_sWLREGL = wlr_gles2_renderer_get_egl(m_sWLRRenderer);
+    if (wlr_renderer_is_gles2(m_sWLRRenderer)) {
+        m_sWLREGL = wlr_gles2_renderer_get_egl(m_sWLRRenderer);
 
-    if (!m_sWLREGL) {
-        Debug::log(CRIT, "m_sWLREGL was NULL!");
-        throwError("wlr_gles2_renderer_get_egl() failed!");
+        if (!m_sWLREGL) {
+            Debug::log(CRIT, "m_sWLREGL was NULL!");
+            throwError("wlr_gles2_renderer_get_egl() failed!");
+        }
+    } else {
+        Debug::log(INFO, "Using non-GLES2 renderer (wayland backend), skipping EGL setup");
+        m_sWLREGL = nullptr;
     }
 
     initManagers(STAGE_BASICINIT);
